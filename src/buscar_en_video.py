@@ -62,9 +62,13 @@ def fmt(segundos: float) -> str:
 
 def leer_srt_vtt(ruta: Path) -> list[dict]:
     texto = ruta.read_text(encoding="utf-8", errors="ignore")
+    # Los subtítulos automáticos de YouTube traen líneas en blanco dentro
+    # del cue y ajustes tras el tiempo (align:start position:0%); el
+    # patrón acepta ambas cosas y captura hasta el siguiente cue.
     patron = re.compile(
         r"(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*"
-        r"(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})\s*\n(.*?)(?=\n\s*\n|\Z)",
+        r"(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})[^\n]*\n"
+        r"(.*?)(?=\n\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}\s*-->|\Z)",
         re.S,
     )
     segmentos = []
@@ -73,9 +77,19 @@ def leer_srt_vtt(ruta: Path) -> list[dict]:
             + int(m.group(4).ljust(3, "0")) / 1000
         fin = int(m.group(5)) * 3600 + int(m.group(6)) * 60 + int(m.group(7)) \
             + int(m.group(8).ljust(3, "0")) / 1000
-        limpio = re.sub(r"<[^>]+>", "", m.group(9)).replace("\n", " ").strip()
-        if limpio:
-            segmentos.append({"start": ini, "end": fin, "text": limpio})
+        limpio = re.sub(r"<[^>]+>", "", m.group(9))
+        limpio = " ".join(limpio.split())
+        if not limpio:
+            continue
+        # YouTube auto repite el texto anterior en cada cue; quita el
+        # prefijo ya visto para quedarte solo con lo nuevo dicho.
+        if segmentos and limpio.startswith(segmentos[-1]["text"]):
+            nuevo = limpio[len(segmentos[-1]["text"]):].strip()
+            if not nuevo:
+                segmentos[-1]["end"] = max(segmentos[-1]["end"], fin)
+                continue
+            limpio = nuevo
+        segmentos.append({"start": ini, "end": fin, "text": limpio})
     return segmentos
 
 
